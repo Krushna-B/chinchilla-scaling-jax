@@ -295,6 +295,18 @@ def get_isoflop_token_targets(
     return targets
 
 
+def completed_keys(csv_path, key_columns):
+    """Keys of runs already in the CSV, so an interrupted sweep can resume:
+    finished runs are skipped and only missing (model, target) pairs train."""
+    if not Path(csv_path).exists():
+        return set()
+    done = set()
+    with open(csv_path, newline="") as f:
+        for row in csv.DictReader(f):
+            done.add(tuple(row[c] for c in key_columns))
+    return done
+
+
 # Run Sweep
 def run_fixed_N_fresh(
     train_data,
@@ -308,12 +320,22 @@ def run_fixed_N_fresh(
     if csv_path is None:
         csv_path = Path(run_root) / f"approach1_fixed_N_{model_cls.__name__}.csv"
 
+    done = completed_keys(csv_path, ("model_name", "requested_tokens"))
+    if done:
+        print(f"Resuming: {len(done)} fixed-N runs already in {csv_path}")
+
     all_rows = []
 
     for model_sweep_cfg in model_sweep:
         config = build_model_config(model_sweep_cfg, data=train_data)
 
         for target_tokens in token_checkpoints:
+            if (model_sweep_cfg["name"], str(int(target_tokens))) in done:
+                print(
+                    f"Skipping {model_sweep_cfg['name']} D={target_tokens:,}: already done"
+                )
+                continue
+
             run_id = (
                 f"approach1_{model_cls.__name__}_{model_sweep_cfg['name']}"
                 f"_D{int(target_tokens):d}_{time.strftime('%Y%m%d_%H%M%S')}"
@@ -392,6 +414,10 @@ def run_isoflop_fresh(
     if csv_path is None:
         csv_path = Path(run_root) / f"approach2_isoflop_{model_cls.__name__}.csv"
 
+    done = completed_keys(csv_path, ("model_name", "isoflop_budget"))
+    if done:
+        print(f"Resuming: {len(done)} isoflop runs already in {csv_path}")
+
     all_rows = []
 
     for model_sweep_cfg in model_sweep:
@@ -419,6 +445,13 @@ def run_isoflop_fresh(
             continue
 
         for target in targets:
+            if (model_sweep_cfg["name"], str(float(target["isoflop_budget"]))) in done:
+                print(
+                    f"Skipping {model_sweep_cfg['name']} "
+                    f"C={target['isoflop_budget']:.0e}: already done"
+                )
+                continue
+
             run_id = (
                 f"approach2_{model_cls.__name__}_{model_sweep_cfg['name']}"
                 f"_C{target['isoflop_budget']:.0e}_{time.strftime('%Y%m%d_%H%M%S')}"
