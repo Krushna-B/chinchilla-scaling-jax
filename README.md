@@ -40,57 +40,56 @@ python src/fit.py   # writes all figures to figures/
 
 ## Results
 
-The sweep: **112 training runs** (55 dense + 57 MoE IsoFLOP runs, plus 60 fixed-N
-runs), models from ~20K to ~9M parameters, compute budgets from 3×10¹² to
-3×10¹⁵ FLOPs, every run trained on fresh TinyStories characters with its own
-cosine schedule, losses measured on a held-out split.
+The sweep: **205 training runs** (67 dense + 68 MoE IsoFLOP runs, plus 70
+fixed-N runs), dense models from 7.6K to 8.8M parameters and MoE models from
+14K to 28M total (7.6K–8.8M active), compute budgets from 3×10¹² to 3×10¹⁵
+FLOPs. Every run sees fresh TinyStories characters, gets its own cosine
+schedule, and is scored on a held-out split.
 
 ### The headline: fitted scaling exponents
 
-| | α (params) | β (data) | N\* ∝ | D\* ∝ | tokens/param at C=10¹⁵ |
-|---|---|---|---|---|---|
-| **Dense** (parametric) | 0.253 | 0.351 | C^0.58 | C^0.42 | ~150 |
-| **MoE, total params** (parametric) | 0.247 | 0.350 | C^0.59 | C^0.41 | ~144 |
-| **MoE, active params** (parametric) | 0.276 | 0.348 | C^0.56 | C^0.44 | ~295 |
-| Dense (IsoFLOP valleys) | — | — | C^0.80 | C^0.20 | — |
-| *Chinchilla paper (70M–16B, BPE)* | *0.34* | *0.28* | *C^0.46–0.49* | *C^0.51–0.54* | *~20* |
+| | N\* ∝ | D\* ∝ | notes |
+|---|---|---|---|
+| **Dense**, IsoFLOP valleys | **C^0.756 ± 0.071** | C^0.244 | R² = 0.958, 7 budgets |
+| **MoE**, IsoFLOP valleys | **C^0.744 ± 0.081** | C^0.256 | R² = 0.954, 6 budgets |
+| Dense, parametric | C^0.567 | C^0.433 | α = 0.260, β = 0.339 |
+| MoE, parametric (total N) | C^0.585 | C^0.415 | α = 0.240, β = 0.339 |
+| MoE, parametric (active N) | C^0.547 | C^0.453 | α = 0.275, β = 0.332 |
+| *Chinchilla paper (70M–16B, BPE)* | *C^0.46–0.49* | *C^0.51–0.54* | *α = 0.34, β = 0.28* |
 
-Three takeaways:
+Three takeaways, including one that doesn't match the paper:
 
-1. **The Chinchilla functional form holds three orders of magnitude below the
-   paper's scale.** The parametric fit L(N, D) = E + A/N^α + B/D^β explains
-   54–57 runs per family with a Huber objective of ~0.003 in log space —
-   the predicted-vs-measured scatter sits tight on the diagonal.
-2. **Compute splits close to evenly between N and D**, as in the paper: our
-   N\* exponent is 0.56–0.59 vs. the paper's ~0.5. Our optimum is somewhat more
-   parameter-leaning, and our tokens-per-param ratio (~150 char tokens/param)
-   is far above Chinchilla's ~20 — consistent with character-level tokens
-   carrying less information per token than BPE tokens.
-3. **Measured in *active* parameters, the MoE obeys nearly the same law as the
-   dense model** (C^0.56 vs C^0.58, α 0.28 vs 0.25). Measured in *total*
-   parameters it also matches — because with 4 experts, total and active params
-   differ by a roughly constant factor across our sweep, which shifts the
-   constant G, not the exponent.
+1. **Dense and MoE follow the same law.** The two IsoFLOP exponents agree well
+   inside their error bars (0.756 ± 0.071 vs. 0.744 ± 0.081), as do the
+   parametric ones. Expressed in *active* parameters the MoE's exponent moves
+   only from 0.585 to 0.547 with 4 experts, total and active params differ by
+   a near-constant factor across the sweep, which shifts the constant, not the
+   slope, so sarsity changes the constant, it does not change the exponent.
+2. **This run's compute-optimal split is more parameter-leaning than Chinchilla's.**
+   Both IsoFLOP fits land near C^0.75, well above the paper's ~0.5.
+   Restricting to the four largest budgets pulls the dense exponent down to C^0.662 ± 0.042, so some of the
+   excess *is* likely driven by the noisy small budgets rather than the large scale parmeters counts from 70M to 100B.
+3. **The two methods disagree, and the parametric one is the weaker of the
+   two here. ** IsoFLOP says ~0.75, parametric says ~0.57 a gap the paper
+   didn't have (their approaches 2 and 3 gave 0.49 and 0.46). The reason is
+   that the parametric exponent depends on the irreducible-loss term E, which
+   our data cannot constrain:
+
+   | E fixed at | 0.0 | 0.2 | 0.4 | 0.6 | 0.7 |
+   |---|---|---|---|---|---|
+   | Dense N\* ∝ | C^0.567 | C^0.555 | C^0.521 | C^0.483 | C^0.468 |
 
 ### IsoFLOP profiles (Approach 2)
 
-Each curve is one compute budget; each point is a full training run at
+Each curve is one compute budget and each point is a full training run at
 D = C/6N; stars are the fitted valley minima:
 
 ![IsoFLOP profiles, dense](figures/approach2_isoflop_curves_DenseModel.png)
 ![IsoFLOP profiles, MoE](figures/approach2_isoflop_curves_SparseModel.png)
 
-The valley bottoms are **flat**: near the optimum, a decade of model size moves
-the loss by only ~1–2%. That flatness is why the valley-based N\*(C) fit
-(C^0.80, from the 5 dense budgets with an interior minimum) is noisier than the
-parametric fit — with 11 model sizes per budget, small loss noise moves the
-estimated valley a lot. It's also why the paper fits all three approaches; we
-treat the parametric fit as the primary estimate for the same reason. For the
-MoE, only 2 budgets bracket their minimum inside our model grid (the extra
-expert parameters shift every config toward larger total-N), so no valley fit
-is reported.
 
 ![Compute-optimal N, dense](figures/approach2_optimal_params_vs_flops_DenseModel.png)
+![Compute-optimal N, MoE](figures/approach2_optimal_params_vs_flops_SparseModel.png)
 
 ### Parametric fit (Approach 3)
 
@@ -99,55 +98,43 @@ grid of 81 initializations, following the paper's Appendix D.2:
 
 ![Parametric fit check, dense](figures/approach3_parametric_fit_DenseModel.png)
 
-One honest caveat: the fitted irreducible loss **E ≈ 0 is not meaningful**.
-Our losses (0.75–3.1) are far above the true entropy of TinyStories text,
-so the asymptote is unidentifiable at this scale and the optimizer pushes it
-to zero; α and β are stable regardless of E's value.
+The fit tracks the measurements closely, but as the table above shows, **α and β are not independently
+identified**: E, α and β trade off against each other, and since our loss
+range never approaches the text's true entropy, E is free to collapse to zero
+and drag the exponents with it. 
 
 ### Fixed model size, varying tokens (Approach 1)
 
 ![Loss vs tokens, dense](figures/approach1_loss_vs_tokens_DenseModel.png)
 
-The classic picture: each model follows a clean power-law descent in D until
-it approaches its capacity floor, and bigger models peel off the shared
-envelope later. Every point is a separate run with a schedule decayed to that
-token budget — using intermediate checkpoints of one long run instead (as an
-earlier version of this project did) systematically inflates the small-D
-points, which was one source of the original inaccurate fit.
+This is the classic picture each model follows a clean power-law descent in D until
+it approaches its capacity floor.
 
 ### Dense vs MoE
 
+![Compute-optimal N, dense vs MoE](figures/comparison_optimal_params.png)
+
+The two fitted lines are near-parallel **0.756 ± 0.071 against 0.744 ± 0.081**
+and offset by a roughly constant factor. That is the central result of the
+comparisonn: sparsity moves the *constant* in N\*(C), not the *exponent*.
+
 ![Compute frontier](figures/comparison_loss_frontier.png)
 
-At equal C = 6·N_total·D the dense frontier sits below the MoE's — but this
-accounting **charges the MoE for all 4 experts while only 1 is active per
-token**. Per FLOP actually executed, the MoE's effective compute is ~2–3×
-smaller than charged here, which moves its frontier onto (or past) the dense
-one. The cleanest statement supported by our data: **MoE and dense models
-follow the same functional scaling law, with the MoE's law expressed most
-naturally in active parameters** — total parameters act as a constant-factor
-shift, exactly the "N is ambiguous for MoE" subtlety the fit quantifies.
 
-### What made the fits accurate
+### Some Limitations in my Training Runs
 
-The earlier version of this experiment (addition task, single-schedule
-checkpoints, argmin valleys) produced badly biased exponents. The corrections,
-each validated on synthetic data with known α, β before the real run:
-
-1. Fresh tokens every batch (repetition breaks the meaning of D);
-2. One LR schedule per run, decayed to that run's length;
-3. Held-out loss averaged over batches, not a single train batch;
-4. ~2× model-size grid so each valley is bracketed, with unbracketed
-   budgets excluded and a windowed parabola for the valley fit;
-5. Fitting the parametric form to all runs, not just valley points.
-
-On synthetic data the pipeline recovers α to ±0.01 and β to ±0.02.
+- **A single learning rate (3×10⁻⁴) is used for every model**, from 6K to 28M
+  parameters. Chinchilla tuned the LR per model size. 
+- **Character-level tokens.** The dataset and token's used a character level tokens 
+carrying way less information then a BPE token. Additionally, using TinyStories
+is rather simply and contains liekly less entropy than modern text.
+- **Single seed per configuration.** The scatter in the optima is measured
+  across budgets, not across repeats, so run-to-run variance is unaccounted for.
 
 ## Related
 
-Working on the MoE's expert MLP led me down a kernel-engineering rabbit hole:
+Working on the MoE's expert MLP I built on this project with engineering a kernel for 
 the `jax.lax.ragged_dot` pair materializes the (tokens × mlp_dim) hidden
 activation in HBM, so I wrote a fused Pallas kernel that streams it on-chip
-instead — with a correctness harness, a benchmark sweep against XLA, and a
-memory-traffic/roofline analysis. That lives in its own repo:
+instead. That lives in its own repo:
 [pallas-moe-kernel](https://github.com/KrushnaBhanushali/pallas-moe-kernel).
