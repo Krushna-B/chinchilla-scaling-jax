@@ -45,10 +45,32 @@ MIN_STEPS = 20
 TEXT_TRAINING_PARAMS = dict(BASE_TRAINING_PARAMS, batch_size=64, log_every=100)
 TEXT_ISO_FLOP_BUDGETS = [3e12, 1e13, 3e13, 1e14, 3e14, 1e15, 3e15]
 TEXT_TOKEN_CHECKPOINTS = [1_000_000, 3_000_000, 10_000_000, 30_000_000, 100_000_000]
-TEXT_MAX_TOKENS_PER_MODEL = 400_000_000
+# 1e9 (up from 4e8) so the small models still appear at the two largest
+# budgets; without them those IsoFLOP valleys end at the grid edge and
+# cannot be used for the N*(C) fit.
+TEXT_MAX_TOKENS_PER_MODEL = 1_000_000_000
 
-# Denser model grid roughly 2x params each run
+# Denser model grid roughly 2x params each run.
+# S00A/S00B sit below S01 so the low-budget valleys are bracketed for the
+# MoE, whose compute-optimal total-N is smaller than dense at equal C
+# (C = 6*N_total*D charges all experts while top-1 routing uses one).
 TEXT_MODEL_SWEEP = [
+    {
+        "name": "S00A",
+        "layers": 1,
+        "d_model": 16,
+        "query_heads": 2,
+        "kv_heads": 1,
+        "mlp_dim": 64,
+    },
+    {
+        "name": "S00B",
+        "layers": 1,
+        "d_model": 24,
+        "query_heads": 2,
+        "kv_heads": 1,
+        "mlp_dim": 96,
+    },
     {
         "name": "S01",
         "layers": 1,

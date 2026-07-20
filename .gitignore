@@ -4,3 +4,5 @@ __pycache__/
 chinchilla_runs/*/
 runs/
 .DS_Store
+figures
+README.md

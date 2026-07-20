@@ -45,6 +45,15 @@ def load_csv(path):
         if "eval_loss" in df
         else df["train_loss"]
     )
+
+    # A resumed sweep can leave duplicate (model, target) rows from the
+    # interrupted session; keep only the newest run of each pair.
+    for target_col in ("isoflop_budget", "requested_tokens"):
+        if target_col in df.columns:
+            df = df.drop_duplicates(
+                subset=["model_name", target_col], keep="last"
+            ).reset_index(drop=True)
+
     return df
 
 
@@ -290,18 +299,19 @@ def plot_parametric_check(df, params, label, out_dir=OUT_DIR):
 def plot_comparison(optima_by_label, fits_by_label, out_dir=OUT_DIR):
     plt.figure(figsize=(8, 6))
     for label, optima in optima_by_label.items():
-        fits = fits_by_label[label]
         C = optima["isoflop_budget"].values
         (line,) = plt.plot(
             C, optima["N_opt"], marker="o", linestyle="none", label=f"{label} measured"
         )
-        Cs = np.geomspace(C.min(), C.max(), 100)
-        plt.plot(
-            Cs,
-            np.exp(fits["b"]) * Cs ** fits["a"],
-            color=line.get_color(),
-            label=f"{label} fit: N* ∝ C^{fits['a']:.3f}",
-        )
+        fits = fits_by_label.get(label)
+        if fits is not None:
+            Cs = np.geomspace(C.min(), C.max(), 100)
+            plt.plot(
+                Cs,
+                np.exp(fits["b"]) * Cs ** fits["a"],
+                color=line.get_color(),
+                label=f"{label} fit: N* ∝ C^{fits['a']:.3f}",
+            )
     plt.xscale("log")
     plt.yscale("log")
     plt.xlabel("IsoFLOP budget C")
@@ -353,26 +363,49 @@ def main():
         optima = isoflop_optima(a2)
         plot_isoflop(a2, optima, label)
 
-        fits = fit_optima_powerlaws(optima)
-        plot_optima(optima, fits, label)
         optima_by_label[label] = optima
-        fits_by_label[label] = fits
+        if len(optima) >= 3:
+            fits = fit_optima_powerlaws(optima)
+            plot_optima(optima, fits, label)
+            fits_by_label[label] = fits
+        else:
+            print(
+                f"{label}: only {len(optima)} bracketed IsoFLOP optima — "
+                "not enough for a power-law fit; reporting the parametric fit only."
+            )
+            fits = None
 
         params = fit_parametric(a2)
         plot_parametric_check(a2, params, label)
 
-        summary.append(
-            {
-                "model_type": label,
-                "isoflop_Nopt_exponent_a": fits["a"],
-                "isoflop_Dopt_exponent_c": fits["c"],
-                **{f"parametric_{k}": v for k, v in params.items()},
-            }
-        )
+        row = {
+            "model_type": label,
+            "isoflop_Nopt_exponent_a": fits["a"] if fits else float("nan"),
+            "isoflop_Dopt_exponent_c": fits["c"] if fits else float("nan"),
+            **{f"parametric_{k}": v for k, v in params.items()},
+        }
+
+        # For MoE, "N" is ambiguous: total params vs params active per token
+        # (top-1 routing). Refit L(N, D) with N = active_params for comparison.
+        if label == "SparseModel" and "active_params" in a2.columns:
+            a2_active = a2.copy()
+            a2_active["actual_params"] = a2_active["active_params"]
+            params_active = fit_parametric(a2_active)
+            row.update({f"parametric_active_{k}": v for k, v in params_active.items()})
+            print(
+                f"Parametric (active params): "
+                f"alpha={params_active['alpha']:.3f} "
+                f"beta={params_active['beta']:.3f}  ->  "
+                f"N_active* ~ C^{params_active['a_exponent_Nopt']:.3f}"
+            )
+
+        summary.append(row)
 
         print(f"\n=== {label} ===")
         print(
             f"IsoFLOP:    N* ∝ C^{fits['a']:.3f}   D* ∝ C^{fits['c']:.3f}   (Chinchilla: ≈ C^0.5 both)"
+            if fits
+            else "IsoFLOP:    too few bracketed optima for a power-law fit"
         )
         print(
             f"Parametric: alpha={params['alpha']:.3f} beta={params['beta']:.3f} "
